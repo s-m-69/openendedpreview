@@ -338,6 +338,8 @@ body.signing :is(#stage,#brand,.mast,.dock){
 #brand{display:none}
 #art img{position:absolute;inset:0;width:100%;height:100%;filter:grayscale(1) contrast(1.17) url(#detail-boost);mix-blend-mode:luminosity}
 #art{isolation:isolate;background:#9D2828}
+#art .slide{position:absolute;inset:0;overflow:hidden;isolation:isolate;background:#9D2828;transform:translateZ(0)}
+#art .slide img{transform:translate3d(0,0,0) scale(1);transform-origin:center}
 #art:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#74191b77,#861c1f4f 37%,#71171a7e 72%,#490e12cd)}
 
 }
@@ -555,8 +557,13 @@ word.append(document.querySelector('.dialog .oe svg').cloneNode(true));
 stage.append(art,word);
 const order=[6,0,7,1,5,3,2,4];
 let index=0,dragging=null,locked=false;
-function pic(){
- const img=new Image();img.alt='';img.src=assets[order[index]];art.append(img);return img;
+function pic(n=index){
+ // Each photograph blends only with its own opaque red backing.
+ const slide=document.createElement('div');
+ slide.className='slide';
+ const img=new Image();img.alt='';img.src=assets[order[n]];
+ slide.append(img);art.append(slide);
+ return slide;
 }
 function updateScreen(){
  dragging=null;locked=false;resetTrail();art.replaceChildren();
@@ -571,20 +578,37 @@ stage.addEventListener('pointerdown',e=>{
 stage.addEventListener('pointermove',e=>{
  if(!dragging||dragging.id!==e.pointerId||reduced)return;
  const x=e.clientX-dragging.x;
- art.firstChild.style.transform='scale('+(1+Math.min(.1,Math.abs(x)*.001))+') translateX('+clamp(x*.12,-innerWidth*.04,innerWidth*.04)+'px)';
+ art.firstChild.firstChild.style.transform='scale('+(1+Math.min(.1,Math.abs(x)*.001))+') translateX('+clamp(x*.12,-innerWidth*.04,innerWidth*.04)+'px)';
 });
-stage.addEventListener('pointercancel',()=>{if(dragging){dragging=null;art.firstChild.style.transform='none'}});
-stage.addEventListener('pointerup',e=>{
+stage.addEventListener('pointercancel',()=>{if(dragging){dragging=null;art.firstChild.firstChild.style.transform='none'}});
+stage.addEventListener('pointerup',async e=>{
  if(!dragging||dragging.id!==e.pointerId)return;
  const step=e.clientX-dragging.x< -28?-1:1;
- dragging=null;
- const old=art.lastChild;index=(index+step+8)%8;
- const next=pic();
- if(reduced){old.remove();return}
- locked=true;
- next.animate([{opacity:0,transform:'scale(1.09)'},{opacity:1,transform:'scale(1)'}],{duration:580,easing:'ease-out'}).onfinish=()=>{
-  if(old.parentNode===art){locked=false;old.remove()}
- };
+ dragging=null;locked=true;
+ const old=art.lastChild;
+ const target=(index+step+order.length)%order.length;
+ const next=pic(target),photo=next.firstChild;
+ next.style.opacity='0';
+ try{await photo.decode()}catch{
+  if(!next.isConnected)return;
+  next.remove();old.firstChild.style.transform='';locked=false;return;
+ }
+ if(!next.isConnected)return;
+ index=target;
+ if(!reduced){
+  const timing={duration:660,easing:'cubic-bezier(.33,0,.24,1)',fill:'both'};
+  const fade=next.animate([{opacity:0},{opacity:1}],timing);
+  const zoom=photo.animate([{transform:'translate3d(0,0,0) scale(1.045)'},{transform:'translate3d(0,0,0) scale(1)'}],timing);
+  await Promise.allSettled([fade.finished,zoom.finished]);
+  if(!next.isConnected)return;
+  next.style.opacity='1';
+  fade.cancel();zoom.cancel();
+ }else next.style.opacity='1';
+ // Let the fully opaque frame paint before retiring the covered layer.
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  if(!next.isConnected)return;
+  old.remove();locked=false;
+ }));
 });
 
 document.addEventListener('pointermove',e=>{
